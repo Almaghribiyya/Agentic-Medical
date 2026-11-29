@@ -1,96 +1,36 @@
-# 🩺 Agentic Medical Assistant
+# AMIA
 
-## 🛠️ Technologies Used
+AMIA menyediakan katalog edukasi kesehatan, eksplorasi statistik kematian yang dilaporkan di Indonesia, dan pencarian teks dalam PDF per halaman.
 
-<img alt="Python" src="https://img.shields.io/badge/Python-3776AB?style=for-the-badge&amp;logo=python&amp;logoColor=white"> <img alt="Streamlit" src="https://img.shields.io/badge/Streamlit-FF4B4B?style=for-the-badge&amp;logo=streamlit&amp;logoColor=white"> <img alt="Google Cloud" src="https://img.shields.io/badge/Google_Cloud-4285F4?style=for-the-badge&amp;logo=google-cloud&amp;logoColor=white"> <img alt="LangChain" src="https://img.shields.io/badge/LangChain-121D33?style=for-the-badge&amp;logo=chainlink&amp;logoColor=white"> <img alt="FAISS" src="https://img.shields.io/badge/FAISS-00ADD8?style=for-the-badge&amp;logo=facebook&amp;logoColor=white"> <img alt="Pandas" src="https://img.shields.io/badge/Pandas-150458?style=for-the-badge&amp;logo=pandas&amp;logoColor=white">
+## Jalankan dari direktori proyek
 
-## 🌟 Overview
+Gunakan Python 3.11.
 
-An intelligent medical assistant chatbot powered by Google's Gemini AI, featuring document analysis, multilingual support, and comprehensive medical information retrieval. Built with Streamlit and LangChain, offering a seamless interface for healthcare queries and document processing.
+```powershell
+python -m venv .venv
+.venv/Scripts/python -m pip install -r requirements.txt
+.venv/Scripts/python -m streamlit run main.py
+```
 
-## 🎥 Screenshots
+Di Linux, gunakan `.venv/bin/python`. Statistik dan PDF contoh tersedia tanpa akun API.
 
-![Screenshot 2025-06-17 220739](https://github.com/user-attachments/assets/0f2353f1-694d-489b-b5d1-d72e76932cb6)
+## Konfigurasi opsional
 
-## ✨ Features
+Salin `.env.example` ke `.env` untuk pengembangan. Pada hosting, simpan nilai privat melalui environment atau Streamlit Secrets. Environment mengungguli Secrets.
 
-### 🤖 AI-Powered Conversations
+- Untuk dokumen pribadi, jalankan aplikasi di komputer sendiri dan aktifkan `AMIA_ENABLE_PDF_UPLOAD=true`. Unggahan pada instalasi yang dihosting mencapai server aplikasi.
+- Untuk demo Groq, atur `AMIA_ENABLE_AI=true`, `GROQ_API_KEY`, dan `AMIA_MODEL` dengan model yang tersedia pada paket gratis akun. Demo mengirim materi katalog dan menyimpan hasil hanya di sesi.
+- `AMIA_DAILY_REQUESTS` membatasi reservasi API per hari UTC dalam satu proses. Jalankan satu proses untuk demo bersama dan andalkan batas resmi akun penyedia saat proses dimulai ulang.
+- Bila terjadi gangguan atau pencabutan kunci, nonaktifkan demo melalui konfigurasi dan mulai ulang proses. Katalog dan statistik tetap tersedia.
 
-- Natural language understanding with Google Gemini
+## Data
 
-- Context-aware responses
+CSV bawaan mencakup laporan tahun 2000–2022. Tabel mencantumkan nama laporan, halaman, dan tautan ketika tersedia. Cakupan penyebab bervariasi antar tahun. Jumlah yang dilaporkan tidak menyediakan penyebut untuk menghitung risiko individu.
 
-- Medical terminology translation
+Rencana implementasi dan kriteria rilis tersedia di [rencana.md](rencana.md).
 
-### 📊 Data Analysis
+## Pengujian
 
-- Statistical health data processing
-
-- Trend analysis for diseases
-
-- Historical medical data insights
-
-### 📄 Document Processing
-
-- PDF medical document analysis
-
-- Structured information extraction
-
-- Multi-page document support
-
-### 🔍 Smart Search
-
-- Vector-based search using FAISS
-
-- Google search integration
-
-- Relevant information retrieval
-
-### 🌐 Multilingual Support
-
-- Medical term translation
-
-- Multiple language processing
-
-- Indonesian-English support
-
-## ⚙️ Installation
-
-1. Clone the repository
-
-2. Create and activate a virtual environment
-
-3. Install dependencies
-
-4. Set up environment variables
-
-5. Run the application
-
-## 🚀 Usage
-
-1. Launch the application using Streamlit
-
-2. Upload medical documents (PDF) through the sidebar
-Ask questions about:
-
-- Uploaded documents
-  
-- Medical statistics
-
-- Health recommendations
-
-- Disease trends
-
-## 🤝 Contributing
-
-1. Fork the project
-
-2. Create your feature branch (git checkout -b feature/AmazingFeature)
-
-3. Commit your changes (git commit -m 'Add some AmazingFeature')
-
-4. Push to the branch (git push origin feature/AmazingFeature)
-
-5. Open a Pull Request
-
-## 🩺 Links : https://agentic-medical.streamlit.app/
+```powershell
+python -m unittest discover -s tests -p "test_*.py" -v
+```
