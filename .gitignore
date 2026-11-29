@@ -1,3 +1,10 @@
-# environment variables
 .env
-.streamlit\secrets.toml
+.env.*
+!.env.example
+.streamlit/secrets.toml
+__pycache__/
+*.py[cod]
+.venv/
+.venv-deps/
+credentials.json
+uploads/
