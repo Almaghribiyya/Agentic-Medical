@@ -94,5 +94,3 @@ Ask questions about:
 5. Open a Pull Request
 
 ## 🩺 Links : https://agentic-medical.streamlit.app/
-
-## Built with ❤️ by Muhammad Rezka Al Maghribi
