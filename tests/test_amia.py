@@ -14,7 +14,7 @@ from amia.contracts import Answer, Evidence
 
 
 class AmiaTests(unittest.TestCase):
-    def test_chat_opens_without_credentials_and_cancel_does_not_send(self):
+    def test_chat_opens_and_direct_submission_without_credentials(self):
         with patch.dict("os.environ", {"AMIA_ENABLE_AI": "false"}), patch(
             "amia.agent.run_web"
         ) as web:
@@ -24,10 +24,9 @@ class AmiaTests(unittest.TestCase):
             self.assertFalse(app.radio)
             self.assertFalse(app.get("file_uploader"))
             app.chat_input[0].set_value("Pertanyaan contoh").run()
-            next(button for button in app.button if button.label == "Batalkan permintaan").click().run()
-            self.assertFalse(app.text_input)
             self.assertFalse(app.exception)
             web.assert_not_called()
+            self.assertTrue(any("Layanan AI belum diaktifkan" in item.value for item in app.markdown))
 
     def test_one_shared_reservation(self):
         quota = DemoQuota()
@@ -42,20 +41,73 @@ class AmiaTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             self.assertEqual(sum(pool.map(attempt, range(2))), 1)
 
-    def test_web_sends_only_confirmed_draft(self):
+    def test_web_sends_prompt_directly(self):
         with patch.dict("os.environ", {
             "AMIA_ENABLE_AI": "true", "GROQ_API_KEY": "test",
             "AMIA_MODEL": "test", "TAVILY_API_KEY": "test",
         }), patch("amia.agent.run_web", return_value=Answer("ok", "Jawaban uji")) as web:
             app = AppTest.from_file(str(ROOT / "main.py")).run()
-            app.chat_input[0].set_value("Draf privat").run()
-            web.assert_not_called()
-            app.text_input[0].set_value("Pertanyaan umum").run()
-            next(button for button in app.button if button.label == "Setujui dan kirim ke Groq").click().run()
-            app.run()
+            app.chat_input[0].set_value("Pertanyaan umum").run()
             self.assertFalse(app.exception)
             web.assert_called_once()
             self.assertEqual(web.call_args.args[0], "Pertanyaan umum")
+
+    def test_new_conversation_and_rename_controls_render(self):
+        with patch.dict("os.environ", {"AMIA_ENABLE_AI": "false"}):
+            app = AppTest.from_file(str(ROOT / "main.py")).run()
+            self.assertFalse(app.exception)
+            self.assertTrue(any(button.label.endswith("Percakapan Baru") for button in app.button))
+            self.assertTrue(any("Ubah nama percakapan" in item.label for item in app.text_input))
+
+    def test_create_and_switch_conversation(self):
+        with patch.dict("os.environ", {"AMIA_ENABLE_AI": "false"}):
+            app = AppTest.from_file(str(ROOT / "main.py")).run()
+            active = app.session_state["active_conversation"]
+            next(button for button in app.button if button.label.endswith("Percakapan Baru")).click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(len(app.session_state["conversations"]), 2)
+            self.assertNotEqual(app.session_state["active_conversation"], active)
+            next(button for button in app.button if button.key == f"open_{active}").click().run()
+            self.assertEqual(app.session_state["active_conversation"], active)
+
+    def test_rename_and_delete_conversation(self):
+        with patch.dict("os.environ", {"AMIA_ENABLE_AI": "false"}):
+            app = AppTest.from_file(str(ROOT / "main.py")).run()
+            first = app.session_state["active_conversation"]
+            next(button for button in app.button if button.label.endswith("Percakapan Baru")).click().run()
+            second = app.session_state["active_conversation"]
+            rename = next(item for item in app.text_input if item.label == "Ubah nama percakapan")
+            rename.set_value("Konsultasi umum").run()
+            self.assertEqual(app.session_state["conversations"][second]["title"], "Konsultasi umum")
+            next(item for item in app.checkbox if item.label == "Konfirmasi penghapusan").check().run()
+            next(button for button in app.button if button.label == "Hapus percakapan ini").click().run()
+            self.assertNotIn(second, app.session_state["conversations"])
+            self.assertIn(first, app.session_state["conversations"])
+
+    def test_configuration_messages_distinguish_missing_settings(self):
+        from main import model_answer
+
+        with patch("main.setting", side_effect=lambda name, default="": {
+            "AMIA_ENABLE_AI": "true", "GROQ_API_KEY": "", "AMIA_MODEL": "model",
+            "TAVILY_API_KEY": "key",
+        }.get(name, default)):
+            self.assertIn("Konfigurasi model", model_answer("test", [], "turn").text)
+
+    def test_edit_prompt_regenerates_answer_from_edited_text(self):
+        with patch.dict("os.environ", {
+            "AMIA_ENABLE_AI": "true", "GROQ_API_KEY": "test",
+            "AMIA_MODEL": "test", "TAVILY_API_KEY": "test",
+        }), patch("amia.agent.run_web", return_value=Answer("ok", "Jawaban uji")) as web:
+            app = AppTest.from_file(str(ROOT / "main.py")).run()
+            app.chat_input[0].set_value("Pertanyaan lama").run()
+            web.reset_mock()
+            next(button for button in app.button if button.label == "Edit pertanyaan").click().run()
+            next(item for item in app.text_input if item.label == "Edit pertanyaan").set_value("Pertanyaan baru").run()
+            next(button for button in app.button if button.label == "Simpan pertanyaan").click().run()
+            self.assertFalse(app.exception)
+            web.assert_called_once()
+            self.assertEqual(web.call_args.args[0], "Pertanyaan baru")
+            self.assertEqual(app.session_state["conversations"][app.session_state["active_conversation"]]["turns"][0][0], "Pertanyaan baru")
 
     def test_langchain_executes_tool_and_rejects_unknown_citation(self):
         from langchain_core.language_models.fake_chat_models import GenericFakeChatModel

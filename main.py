@@ -4,6 +4,7 @@ import time
 import uuid
 
 import streamlit as st
+import streamlit.components.v1 as components
 
 from amia.agent import run_web
 from amia.config import load_local_environment, setting
@@ -19,63 +20,120 @@ def quota():
     return DemoQuota()
 
 
+def conversation_state():
+    conversations = st.session_state.setdefault("conversations", {})
+    if not conversations:
+        identifier = uuid.uuid4().hex
+        conversations[identifier] = {"title": "Percakapan baru", "turns": []}
+        st.session_state["active_conversation"] = identifier
+    active = st.session_state.get("active_conversation")
+    if active not in conversations:
+        st.session_state["active_conversation"] = next(iter(conversations))
+    return conversations, st.session_state["active_conversation"]
+
+
+def show_sidebar(conversations, active):
+    with st.sidebar:
+        st.subheader("Percakapan")
+        if st.button("＋ Percakapan Baru", use_container_width=True):
+            identifier = uuid.uuid4().hex
+            conversations[identifier] = {"title": "Percakapan baru", "turns": []}
+            st.session_state["active_conversation"] = identifier
+            st.rerun()
+        for identifier, conversation in list(conversations.items()):
+            if st.button(conversation["title"], key=f"open_{identifier}", use_container_width=True):
+                st.session_state["active_conversation"] = identifier
+                st.rerun()
+        if active in conversations:
+            title = st.text_input("Ubah nama percakapan", conversations[active]["title"], key=f"title_{active}")
+            conversations[active]["title"] = title.strip() or "Percakapan baru"
+            st.session_state["confirm_delete"] = st.checkbox("Konfirmasi penghapusan", key=f"confirm_delete_{active}")
+            if len(conversations) > 1 and st.session_state["confirm_delete"] and st.button("Hapus percakapan ini"):
+                del conversations[active]
+                st.session_state.pop("active_conversation", None)
+                st.rerun()
+
+
 def show_health():
     st.header("Tanya kesehatan")
     st.caption("Edukasi umum dengan rujukan web. Untuk keadaan darurat hubungi layanan darurat setempat.")
-    st.caption("Contoh: Apa manfaat mencuci tangan dengan sabun? Gunakan pertanyaan umum tanpa data pribadi.")
-    history = st.session_state.setdefault("web_turns", [])
-    draft_key = "web_draft"
-    if (history or draft_key in st.session_state) and st.button("Hapus riwayat percakapan"):
-        history.clear()
-        st.session_state.pop(draft_key, None)
-        st.rerun()
-
-    question = st.chat_input("Ketik pertanyaan Anda", max_chars=500)
-    if question and question.strip():
-        st.session_state[draft_key] = (uuid.uuid4().hex, question.strip(), ())
-
-    draft = st.session_state.get(draft_key)
-    if draft:
-        turn_id, prompt = draft[:2]
-        st.caption("Pratinjau permintaan model")
-        prompt = st.text_input("Pertanyaan umum yang akan dikirim", prompt, max_chars=500,
-                               key=f"preview_{turn_id}")
-        st.caption("Groq menerima pertanyaan yang disetujui. Tavily menerima kueri pencarian umum.")
-        submit, cancel = st.columns(2)
-        if cancel.button("Batalkan permintaan"):
-            st.session_state.pop(draft_key, None)
-            st.rerun()
-        if submit.button("Setujui dan kirim ke Groq", disabled=not prompt.strip()):
-            st.session_state.pop(draft_key, None)
-            with st.spinner("Mencari dan memeriksa bukti?"):
-                answer = model_answer(prompt.strip(), history, turn_id)
-            history.append((prompt.strip(), answer))
-            st.rerun()
-
-    del history[:-6]
-    for prompt, answer in history:
+    conversations, active = conversation_state()
+    show_sidebar(conversations, active)
+    turns = conversations[active]["turns"]
+    for index, (prompt, answer) in enumerate(turns):
         with st.chat_message("user"):
             st.text(prompt)
+            if st.button("Salin pertanyaan", key=f"copy_user_{active}_{index}"):
+                copy_to_clipboard(prompt)
+            if st.button("Edit pertanyaan", key=f"edit_{active}_{index}"):
+                st.session_state["edit_turn"] = (active, index)
         with st.chat_message("assistant"):
-            st.text(answer.text)
+            st.markdown(answer.text)
+            if st.button("Salin jawaban", key=f"copy_assistant_{active}_{index}"):
+                copy_to_clipboard(answer.text)
             for source in answer.sources:
                 label = f"[{source.id}] {source.title}"
                 if source.url:
                     st.link_button(label, source.url)
                 with st.expander(f"Kutipan {label}"):
                     st.text(source.excerpt)
-            if answer.actions:
-                with st.expander("Cara jawaban diperoleh"):
-                    for action in answer.actions:
-                        st.text(action)
+    edit = st.session_state.get("edit_turn")
+    if edit and edit[0] == active:
+        index = edit[1]
+        revised = st.text_input("Edit pertanyaan", turns[index][0], key=f"revised_{active}_{index}")
+        if st.button("Simpan pertanyaan", disabled=not revised.strip()):
+            del turns[index:]
+            st.session_state.pop("edit_turn", None)
+            question = revised.strip()
+            answer = model_answer(question, turns, uuid.uuid4().hex)
+            turns.append((question, answer))
+            st.rerun()
+    question = st.chat_input("Ketik pertanyaan Anda", max_chars=500)
+    if question and question.strip():
+        identifier = uuid.uuid4().hex
+        with st.spinner("Mencari dan memeriksa sumber…"):
+            answer = model_answer(question.strip(), turns, identifier)
+        turns.append((question.strip(), answer))
+        if len(turns) == 1:
+            conversations[active]["title"] = question.strip()[:40]
+        del turns[:-6]
+        st.rerun()
+
+
+def copy_to_clipboard(value):
+    import json
+
+    components.html(
+        """
+        <button id="copy">Salin teks</button>
+        <span id="status" role="status"></span>
+        <script>
+        const text = __TEXT__;
+        document.getElementById("copy").addEventListener("click", async () => {
+          const status = document.getElementById("status");
+          try {
+            await navigator.clipboard.writeText(text);
+            status.textContent = "Tersalin";
+          } catch {
+            status.textContent = "Clipboard tidak tersedia di browser ini";
+          }
+        });
+        </script>
+        """.replace("__TEXT__", json.dumps(value)),
+        height=48,
+    )
 
 
 def model_answer(question, history, turn_id):
     key = setting("GROQ_API_KEY")
     model = setting("AMIA_MODEL")
     search_key = setting("TAVILY_API_KEY")
-    if str(setting("AMIA_ENABLE_AI", "false")).lower() != "true" or not all((key, model, search_key)):
-        return Answer("unavailable", "Pencarian web belum dikonfigurasi oleh pengelola.")
+    if str(setting("AMIA_ENABLE_AI", "false")).lower() != "true":
+        return Answer("unavailable", "Layanan AI belum diaktifkan.")
+    if not key or not model:
+        return Answer("unavailable", "Konfigurasi model belum lengkap.")
+    if not search_key:
+        return Answer("unavailable", "Pencarian web belum dikonfigurasi.")
     day = int(time.time() // 86_400)
     previous_day, used = st.session_state.get("session_quota", (day, 0))
     used = used if previous_day == day else 0
@@ -98,7 +156,7 @@ def model_answer(question, history, turn_id):
 
 
 def main():
-    st.set_page_config(page_title="AMIA", layout="centered")
+    st.set_page_config(page_title="AMIA", layout="wide")
     st.title("AMIA")
     show_health()
 
