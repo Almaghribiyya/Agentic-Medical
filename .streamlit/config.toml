@@ -6,8 +6,5 @@ secondaryBackgroundColor = "#FFFFFF"
 textColor = "#172D30"
 font = "sans-serif"
 
-[server]
-maxUploadSize = 5
-
 [browser]
 gatherUsageStats = false

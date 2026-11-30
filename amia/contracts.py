@@ -8,7 +8,6 @@ class Evidence:
     title: str
     excerpt: str
     url: str | None = None
-    page: int | None = None
 
 
 @dataclass(frozen=True)

@@ -3,18 +3,10 @@ import logging
 import re
 from dataclasses import asdict
 
-from .contracts import Answer, Evidence
-from .statistics import rank_year
+from .contracts import Answer
 from .web_search import search_web
 
 LOGGER = logging.getLogger(__name__)
-
-
-def answer_document(index, question):
-    sources = index.search(question)
-    if not sources:
-        return Answer("no_evidence", "Saya belum menemukan bagian yang relevan pada dokumen.")
-    return Answer("ok", "Berikut kutipan yang ditemukan pada dokumen aktif.", sources, ("Pencarian FAISS",))
 
 
 def run_web(question, history, key, model, search_key, turn_id):
@@ -50,61 +42,6 @@ def run_web(question, history, key, model, search_key, turn_id):
         question, history, key, model, turn_id, [search_medical_web], sources, actions,
         "Berikan edukasi medis umum. Jangan memberi diagnosis atau dosis. "
         "Gunakan kueri medis umum tanpa informasi pribadi.",
-    )
-
-
-def run_document(question, approved_sources, key, model, turn_id):
-    from langchain_core.tools import tool
-
-    sources = {}
-    actions = []
-
-    @tool
-    def search_document() -> str:
-        """Ambil kutipan FAISS yang telah disetujui untuk pertanyaan ini."""
-        sources.update((hit.id, hit) for hit in approved_sources)
-        actions.append(f"FAISS · {len(sources)} kutipan yang disetujui")
-        return json.dumps([asdict(hit) for hit in sources.values()], ensure_ascii=False)
-
-    answer = invoke_agent(
-        question, [], key, model, turn_id, [search_document], sources, actions,
-        "Jawab hanya dari kutipan dokumen. Pertahankan angka dan satuan persis. Jangan memberi diagnosis.",
-    )
-    numbers = re.findall(r"\d+(?:[.,]\d+)?", re.sub(r"\[D\d+\]", "", answer.text))
-    supported = {
-        number for hit in answer.sources
-        for number in re.findall(r"\d+(?:[.,]\d+)?", hit.excerpt)
-    }
-    if answer.status == "ok" and not set(numbers).issubset(supported):
-        return Answer("no_evidence", "Ringkasan berisi angka yang belum terverifikasi. Berikut kutipan asli.",
-                      approved_sources, answer.actions)
-    if answer.status != "ok":
-        return Answer(answer.status, "Ringkasan tidak tersedia. Berikut kutipan asli.", approved_sources, answer.actions)
-    return answer
-
-
-def run_statistics(question, frame, key, model, turn_id):
-    from langchain_core.tools import tool
-
-    sources = {}
-    actions = []
-
-    @tool
-    def lookup_ranking(year: int, highest: bool = True) -> str:
-        """Temukan semua kategori yang seri pada peringkat tertinggi atau terendah."""
-        rows = rank_year(frame, year, highest)
-        if rows.empty:
-            return "Tidak ada data untuk tahun ini."
-        identifier = f"S{len(sources) + 1}"
-        detail = rows[["Cause", "Year", "Total Deaths"]].to_json(orient="records", force_ascii=False)
-        evidence = Evidence(identifier, "Data sintetis AMIA", detail)
-        sources[identifier] = evidence
-        actions.append(f"Peringkat Pandas · {len(rows)} kategori")
-        return json.dumps(asdict(evidence), ensure_ascii=False)
-
-    return invoke_agent(
-        question, [], key, model, turn_id, [lookup_ranking], sources, actions,
-        "Gunakan alat peringkat dan nyatakan bahwa angka berasal dari data sintetis.",
     )
 
 
