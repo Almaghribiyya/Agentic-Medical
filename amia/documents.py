@@ -1,8 +1,34 @@
 import io
 
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 MAX_PDF_BYTES = 5 * 1024 * 1024
+
+
+def example_pdf() -> bytes:
+    writer = PdfWriter()
+    lines = (
+        "Contoh sintetis. Pemeriksaan dilakukan pada hari Senin.",
+        "Contoh sintetis. Lampiran jadwal kunjungan. Hemoglobin 12,4 g/dL.",
+    )
+    for text in lines:
+        page = writer.add_blank_page(width=612, height=792)
+        page[NameObject("/Resources")] = DictionaryObject({
+            NameObject("/Font"): DictionaryObject({
+                NameObject("/F1"): DictionaryObject({
+                    NameObject("/Type"): NameObject("/Font"),
+                    NameObject("/Subtype"): NameObject("/Type1"),
+                    NameObject("/BaseFont"): NameObject("/Helvetica"),
+                }),
+            }),
+        })
+        stream = DecodedStreamObject()
+        stream.set_data(f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode("ascii"))
+        page.replace_contents(stream)
+    output = io.BytesIO()
+    writer.write(output)
+    return output.getvalue()
 
 
 def read_pdf(data: bytes) -> list[tuple[int, str]]:
