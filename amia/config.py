@@ -6,7 +6,6 @@ from dotenv import load_dotenv
 from streamlit.errors import StreamlitSecretNotFoundError
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA = ROOT / "data" / "Penyebab Kematian di Indonesia yang Dilaporkan - Clean.csv"
 
 
 def load_local_environment():
@@ -20,7 +19,3 @@ def setting(name, default=""):
         return st.secrets.get(name, default)
     except StreamlitSecretNotFoundError:
         return default
-
-
-def is_portfolio():
-    return setting("AMIA_PROFILE", "portfolio") != "local"

@@ -7,9 +7,9 @@ from zipfile import ZIP_DEFLATED, ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_FILES = (
     "main.py", "requirements.txt", "README.md", ".streamlit/config.toml",
-    "amia/__init__.py", "amia/config.py", "amia/documents.py",
-    "amia/education.py", "amia/groq_demo.py", "amia/statistics.py",
-    "amia/agent.py", "amia/contracts.py", "amia/retrieval.py", "amia/web_search.py",
+    "amia/__init__.py", "amia/config.py",
+    "amia/education.py", "amia/groq_demo.py",
+    "amia/agent.py", "amia/contracts.py", "amia/web_search.py",
 )
 
 
@@ -22,7 +22,7 @@ def main():
             archive.write(ROOT / name, name)
         archive.writestr(
             ".streamlit/secrets.toml.example",
-            'AMIA_PROFILE = "portfolio"\n',
+            'AMIA_ENABLE_AI = false\n',
         )
     print(args.output)
 
