@@ -20,3 +20,7 @@ def setting(name, default=""):
         return st.secrets.get(name, default)
     except StreamlitSecretNotFoundError:
         return default
+
+
+def is_portfolio():
+    return setting("AMIA_PROFILE", "portfolio") != "local"
