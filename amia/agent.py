@@ -91,3 +91,9 @@ def invoke_agent(question, history, key, model, turn_id, tools, sources, actions
         LOGGER.warning("turn=%s failure=%s", turn_id, type(error).__name__)
         return Answer("unavailable", "Pencarian atau model sedang bermasalah. Coba lagi nanti.", actions=tuple(actions))
     return Answer("no_evidence", "Saya belum bisa memberi jawaban yang didukung sumber.", actions=tuple(actions))
+
+
+def answer_in_process(sender, request):
+    """Send the validated answer back to the Streamlit process."""
+    with sender:
+        sender.send(run_web(*request))

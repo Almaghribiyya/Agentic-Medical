@@ -1,12 +1,12 @@
 """Streamlit entry point for AMIA."""
 
+import multiprocessing
 import time
 import uuid
 
 import streamlit as st
-import streamlit.components.v1 as components
 
-from amia.agent import run_web
+from amia.agent import answer_in_process
 from amia.config import load_local_environment, setting
 from amia.contracts import Answer
 from amia.groq_demo import DemoQuota
@@ -60,75 +60,143 @@ def show_health():
     conversations, active = conversation_state()
     show_sidebar(conversations, active)
     turns = conversations[active]["turns"]
+    if error := st.session_state.pop("edit_error", None):
+        st.warning(error)
+    busy = "answer_job" in st.session_state
     for index, (prompt, answer) in enumerate(turns):
         with st.chat_message("user"):
-            st.text(prompt)
-            if st.button("Salin pertanyaan", key=f"copy_user_{active}_{index}"):
-                copy_to_clipboard(prompt)
-            if st.button("Edit pertanyaan", key=f"edit_{active}_{index}"):
-                st.session_state["edit_turn"] = (active, index)
+            if not busy and st.session_state.get("edit_turn") == (active, index):
+                with st.form(f"edit_form_{active}_{index}"):
+                    revised = st.text_area("Edit pertanyaan", prompt, max_chars=500)
+                    if index < len(turns) - 1:
+                        st.caption("Jawaban baru akan menggantikan giliran ini dan percakapan setelahnya.")
+                    cancel, send = st.columns(2)
+                    if cancel.form_submit_button("Batal"):
+                        st.session_state.pop("edit_turn")
+                        st.rerun()
+                    if send.form_submit_button("Kirim ulang") and revised.strip():
+                        st.session_state.pop("edit_turn")
+                        start_answer(active, revised.strip(), turns[:index], index)
+                        st.rerun()
+            else:
+                st.text(prompt)
+                copy_message(data={"text": prompt, "label": "Salin pertanyaan"},
+                             key=f"copy_user_{active}_{index}")
+                if st.button("", icon=":material/edit:", help="Edit pertanyaan",
+                             key=f"edit_{active}_{index}", disabled=busy):
+                    st.session_state["edit_turn"] = (active, index)
+                    st.rerun()
         with st.chat_message("assistant"):
             st.markdown(answer.text)
-            if st.button("Salin jawaban", key=f"copy_assistant_{active}_{index}"):
-                copy_to_clipboard(answer.text)
+            copy_message(data={"text": answer.text, "label": "Salin jawaban"},
+                         key=f"copy_assistant_{active}_{index}")
             for source in answer.sources:
                 label = f"[{source.id}] {source.title}"
                 if source.url:
                     st.link_button(label, source.url)
                 with st.expander(f"Kutipan {label}"):
                     st.text(source.excerpt)
-    edit = st.session_state.get("edit_turn")
-    if edit and edit[0] == active:
-        index = edit[1]
-        revised = st.text_input("Edit pertanyaan", turns[index][0], key=f"revised_{active}_{index}")
-        if st.button("Simpan pertanyaan", disabled=not revised.strip()):
-            del turns[index:]
-            st.session_state.pop("edit_turn", None)
-            question = revised.strip()
-            answer = model_answer(question, turns, uuid.uuid4().hex)
-            turns.append((question, answer))
-            st.rerun()
-    question = st.chat_input("Ketik pertanyaan Anda", max_chars=500)
+    if busy:
+        show_answer_job()
+    question = st.chat_input("Ketik pertanyaan Anda", max_chars=500,
+                             accept_file=False, disabled=busy)
     if question and question.strip():
-        identifier = uuid.uuid4().hex
-        with st.spinner("Mencari dan memeriksa sumber…"):
-            answer = model_answer(question.strip(), turns, identifier)
-        turns.append((question.strip(), answer))
-        if len(turns) == 1:
-            conversations[active]["title"] = question.strip()[:40]
-        del turns[:-6]
+        st.session_state.pop("edit_turn", None)
+        start_answer(active, question.strip(), turns, None)
         st.rerun()
 
 
-def copy_to_clipboard(value):
-    import json
+copy_message = st.components.v2.component(
+    "amia_copy",
+    html='<button type="button">?</button> <span role="status"></span>',
+    css="button { cursor: pointer; background: transparent; border: 0; font-size: 1.2rem; }",
+    js="""
+    export default ({parentElement, data}) => {
+        const button = parentElement.querySelector("button");
+        const status = parentElement.querySelector("span");
+        button.title = data.label;
+        button.setAttribute("aria-label", data.label);
+        button.onclick = async () => {
+            try {
+                await navigator.clipboard.writeText(data.text);
+                status.textContent = "Tersalin";
+            } catch {
+                status.textContent = "Tidak dapat menyalin";
+            }
+        };
+    };
+    """,
+)
 
-    components.html(
-        """
-        <button id="copy">Salin teks</button>
-        <span id="status" role="status"></span>
-        <script>
-        const text = __TEXT__;
-        document.getElementById("copy").addEventListener("click", async () => {
-          const status = document.getElementById("status");
-          try {
-            await navigator.clipboard.writeText(text);
-            status.textContent = "Tersalin";
-          } catch {
-            status.textContent = "Clipboard tidak tersedia di browser ini";
-          }
-        });
-        </script>
-        """.replace("__TEXT__", json.dumps(value)),
-        height=48,
-    )
+
+def save_answer(active, question, index, answer):
+    conversation = st.session_state["conversations"].get(active)
+    if conversation is None:
+        return
+    turns = conversation["turns"]
+    if index is None:
+        if not turns and conversation["title"] == "Percakapan baru":
+            conversation["title"] = question[:40]
+        turns.append((question, answer))
+        del turns[:-6]
+    elif answer.status == "unavailable":
+        st.session_state["edit_error"] = answer.text
+    else:
+        turns[index:] = [(question, answer)]
 
 
-def model_answer(question, history, turn_id):
+def start_answer(active, question, history, index):
+    request = prepare_request(question, history, uuid.uuid4().hex)
+    if isinstance(request, Answer):
+        save_answer(active, question, index, request)
+        return
+    context = multiprocessing.get_context("spawn")
+    try:
+        receiver, sender = context.Pipe(duplex=False)
+    except OSError:
+        save_answer(active, question, index, Answer("unavailable", "Jawaban gagal dimulai."))
+        return
+    process = context.Process(target=answer_in_process, args=(sender, request), daemon=True)
+    try:
+        process.start()
+    except OSError:
+        receiver.close()
+        save_answer(active, question, index, Answer("unavailable", "Jawaban gagal dimulai."))
+        return
+    finally:
+        sender.close()
+    st.session_state["answer_job"] = (active, question, index, process, receiver)
+
+
+@st.fragment(run_every=0.4)
+def show_answer_job():
+    active, question, index, process, receiver = st.session_state["answer_job"]
+    st.text(question)
+    st.caption("Mencari dan memeriksa sumber?")
+    stopped = st.button("", icon=":material/stop_circle:", help="Hentikan jawaban", key="stop_answer")
+    if not stopped and not receiver.poll() and process.is_alive():
+        return
+    if stopped:
+        if process.is_alive():
+            process.terminate()
+    else:
+        try:
+            answer = receiver.recv()
+        except EOFError:
+            answer = Answer("unavailable", "Pemrosesan jawaban terhenti. Coba lagi.")
+        save_answer(active, question, index, answer)
+    process.join()
+    receiver.close()
+    process.close()
+    st.session_state.pop("answer_job")
+    st.rerun()
+
+
+def prepare_request(question, history, turn_id):
     key = setting("GROQ_API_KEY")
     model = setting("AMIA_MODEL")
     search_key = setting("TAVILY_API_KEY")
-    if str(setting("AMIA_ENABLE_AI", "false")).lower() != "true":
+    if str(setting("AMIA_ENABLE_AI", "false")).strip().lower() != "true":
         return Answer("unavailable", "Layanan AI belum diaktifkan.")
     if not key or not model:
         return Answer("unavailable", "Konfigurasi model belum lengkap.")
@@ -152,7 +220,7 @@ def model_answer(question, history, turn_id):
         for prompt, answer in history[-3:] if answer.status == "ok"
         for role, content in (("user", prompt), ("assistant", answer.text))
     ]
-    return run_web(question, messages, key, model, search_key, turn_id)
+    return question, messages, key, model, search_key, turn_id
 
 
 def main():

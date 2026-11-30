@@ -2,7 +2,7 @@ import io
 import json
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import patch
+from unittest.mock import MagicMock, Mock, patch
 from urllib.error import HTTPError
 
 from streamlit.testing.v1 import AppTest
@@ -11,6 +11,35 @@ from amia.config import ROOT
 from amia.groq_demo import DemoQuota, generate_demo
 from amia.agent import run_web
 from amia.contracts import Answer, Evidence
+
+
+class InlineProcess:
+    """Run the worker inline so AppTest can use the mocked provider."""
+
+    def __init__(self, *, target, args, daemon):
+        self.target = target
+        self.args = args
+
+    def start(self):
+        self.target(*self.args)
+
+    def is_alive(self):
+        return False
+
+    def join(self):
+        pass
+
+    def close(self):
+        pass
+
+
+def inline_processes():
+    sender = MagicMock()
+    receiver = Mock()
+    receiver.recv.side_effect = lambda: sender.send.call_args.args[0]
+    context = Mock(Process=InlineProcess)
+    context.Pipe.return_value = receiver, sender
+    return patch("multiprocessing.get_context", return_value=context)
 
 
 class AmiaTests(unittest.TestCase):
@@ -45,7 +74,7 @@ class AmiaTests(unittest.TestCase):
         with patch.dict("os.environ", {
             "AMIA_ENABLE_AI": "true", "GROQ_API_KEY": "test",
             "AMIA_MODEL": "test", "TAVILY_API_KEY": "test",
-        }), patch("amia.agent.run_web", return_value=Answer("ok", "Jawaban uji")) as web:
+        }), inline_processes(), patch("amia.agent.run_web", return_value=Answer("ok", "Jawaban uji")) as web:
             app = AppTest.from_file(str(ROOT / "main.py")).run()
             app.chat_input[0].set_value("Pertanyaan umum").run()
             self.assertFalse(app.exception)
@@ -85,29 +114,53 @@ class AmiaTests(unittest.TestCase):
             self.assertIn(first, app.session_state["conversations"])
 
     def test_configuration_messages_distinguish_missing_settings(self):
-        from main import model_answer
+        from main import prepare_request
 
         with patch("main.setting", side_effect=lambda name, default="": {
             "AMIA_ENABLE_AI": "true", "GROQ_API_KEY": "", "AMIA_MODEL": "model",
             "TAVILY_API_KEY": "key",
         }.get(name, default)):
-            self.assertIn("Konfigurasi model", model_answer("test", [], "turn").text)
+            self.assertIn("Konfigurasi model", prepare_request("test", [], "turn").text)
 
     def test_edit_prompt_regenerates_answer_from_edited_text(self):
         with patch.dict("os.environ", {
             "AMIA_ENABLE_AI": "true", "GROQ_API_KEY": "test",
             "AMIA_MODEL": "test", "TAVILY_API_KEY": "test",
-        }), patch("amia.agent.run_web", return_value=Answer("ok", "Jawaban uji")) as web:
+        }), inline_processes(), patch("amia.agent.run_web", return_value=Answer("ok", "Jawaban uji")) as web:
             app = AppTest.from_file(str(ROOT / "main.py")).run()
             app.chat_input[0].set_value("Pertanyaan lama").run()
             web.reset_mock()
-            next(button for button in app.button if button.label == "Edit pertanyaan").click().run()
-            next(item for item in app.text_input if item.label == "Edit pertanyaan").set_value("Pertanyaan baru").run()
-            next(button for button in app.button if button.label == "Simpan pertanyaan").click().run()
+            next(button for button in app.button if button.key and button.key.startswith("edit_")).click().run()
+            next(item for item in app.text_area if item.label == "Edit pertanyaan").set_value("Pertanyaan baru")
+            next(button for button in app.button if button.label == "Kirim ulang").click().run()
             self.assertFalse(app.exception)
             web.assert_called_once()
             self.assertEqual(web.call_args.args[0], "Pertanyaan baru")
             self.assertEqual(app.session_state["conversations"][app.session_state["active_conversation"]]["turns"][0][0], "Pertanyaan baru")
+
+    def test_stop_terminates_worker_and_discards_pending_answer(self):
+        process = Mock()
+        process.is_alive.return_value = True
+        receiver = Mock()
+        receiver.poll.return_value = False
+        context = Mock()
+        context.Pipe.return_value = receiver, Mock()
+        context.Process.return_value = process
+        with patch.dict("os.environ", {
+            "AMIA_ENABLE_AI": "true", "GROQ_API_KEY": "test",
+            "AMIA_MODEL": "test", "TAVILY_API_KEY": "test",
+        }), patch("multiprocessing.get_context", return_value=context):
+            app = AppTest.from_file(str(ROOT / "main.py")).run()
+            app.chat_input[0].set_value("Pertanyaan kesehatan").run()
+            self.assertTrue(app.chat_input[0].disabled)
+            app.button(key="stop_answer").click().run()
+            self.assertFalse(app.exception)
+            process.terminate.assert_called_once()
+            process.join.assert_called_once()
+            receiver.recv.assert_not_called()
+            self.assertFalse(app.chat_input[0].disabled)
+            active = app.session_state["active_conversation"]
+            self.assertEqual(app.session_state["conversations"][active]["turns"], [])
 
     def test_langchain_executes_tool_and_rejects_unknown_citation(self):
         from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
